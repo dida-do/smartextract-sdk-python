@@ -161,8 +161,9 @@ class OAuth2Auth(httpx.Auth):
     async def oauth_logout(self):
         token = self.load_token()
         if token is not None:
-            await self.oauth_client.revoke_token(token["refresh_token"])
-            os.unlink(self.token_file)
+            if "refresh_token" in token:
+                await self.oauth_client.revoke_token(token["refresh_token"])
+            self.token_file.unlink(missing_ok=True)
 
     async def get_access_token(self) -> str:
         """Get a valid access token, possibly via refresh or a new login."""
@@ -197,5 +198,14 @@ class OAuth2Auth(httpx.Auth):
             return None
 
     def save_token(self, token) -> None:
-        with open(self.token_file, "w") as f:
-            json.dump(token, f)
+        tmp_path = self.token_file.with_name(
+            f".{self.token_file.name}.{os.getpid()}.tmp"
+        )
+        fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(token, f)
+            os.replace(tmp_path, self.token_file)
+        except Exception:
+            tmp_path.unlink(missing_ok=True)
+            raise
